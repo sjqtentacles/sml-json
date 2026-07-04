@@ -73,6 +73,37 @@ fun runNumberTests () =
     val () = check "reject +1"              (isErr (parseJson "+1"))
     val () = check "reject .5"              (isErr (parseJson ".5"))
     val () = check "reject 1."              (isErr (parseJson "1."))
+
+    (* --- large integers: arbitrary precision, lossless, cross-compiler
+       deterministic. A naive `int` parse overflowed under MLton (fixed-width,
+       ~2^31) on ordinary values like a millisecond epoch timestamp, while
+       succeeding under Poly/ML. `JInt` is now `IntInf.int`, so these parse
+       losslessly to the same value on both compilers. *)
+    fun inf s = valOf (IntInf.fromString s)
+    val ms   = "1700000000000"                    (* ~1.7e12 ms timestamp, > 2^31 *)
+    val big  = "9223372036854775808"              (* 2^63 *)
+    val huge = "123456789012345678901234567890"   (* 30 digits *)
+    val () = check "ms-timestamp parses losslessly"
+                   (okJson (parseJson ms, JInt (inf ms)))
+    val () = check "2^63 parses losslessly"
+                   (okJson (parseJson big, JInt (inf big)))
+    val () = check "30-digit integer parses losslessly"
+                   (okJson (parseJson huge, JInt (inf huge)))
+    val () = check "negative large integer"
+                   (okJson (parseJson ("-" ^ big), JInt (inf ("~" ^ big))))
+    (* parseJson must always return a result, never raise, on large input. *)
+    val () = check "large input never raises"
+                   ((case parseJson huge of Ok _ => true | Err _ => true)
+                      handle _ => false)
+    (* round-trip: a huge integer serializes back to its exact digits. *)
+    val () = check "large integer round-trips through toString"
+                   (case parseJson huge of
+                        Ok v => JsonPretty.toString v = huge
+                      | Err _ => false)
+    (* asInt narrows in-range integers and rejects non-integers (both are
+       compiler-independent; out-of-range narrowing is not, so is untested). *)
+    val () = check "asInt narrows in-range" (asInt (JInt 42) = SOME 42)
+    val () = check "asInt rejects non-integer" (asInt (JReal 1.0) = NONE)
   in () end
 
 (* ---- strings ----

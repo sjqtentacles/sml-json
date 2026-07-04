@@ -16,6 +16,10 @@ Verified TDD-style on both **MLton** and **Poly/ML**.
 - Strict number grammar: rejects leading zeros (`01`), explicit plus (`+1`),
   bare fractions (`.5`), and trailing dots (`1.`). Integers and reals are kept
   distinct (`JInt` vs `JReal`) so `42` round-trips as `42`, not `42.0`.
+- Arbitrary-precision integers: `JInt` carries an `IntInf.int`, so large values
+  (ids, millisecond timestamps, …) parse losslessly and *identically* under
+  MLton and Poly/ML — no `Overflow` crash on values past MLton's fixed-width
+  `int` range (~2^31). Use `asInt` to narrow to a machine `int` when it fits.
 - Escape-aware string parsing: `\" \\ \/ \b \f \n \r \t` and `\uXXXX`
   (Basic Multilingual Plane; surrogate-pair decoding is a documented follow-up).
   Raw control characters inside strings are rejected.
@@ -29,7 +33,7 @@ Verified TDD-style on both **MLton** and **Poly/ML**.
 datatype json =
     JNull
   | JBool of bool
-  | JInt  of int        (* JSON number with no '.', 'e', or 'E' *)
+  | JInt  of IntInf.int (* JSON integer, arbitrary precision (any size) *)
   | JReal of real       (* JSON number with a fraction/exponent *)
   | JStr  of string
   | JArr  of json list
@@ -40,17 +44,24 @@ Note: `json` contains a `real`, so it has no derived equality. For comparing
 parsed values in tests, use a structural comparison with a tolerance on
 `JReal` (see `test/test.sml`'s `jsonEq`).
 
+**Breaking change:** `JInt` now carries `IntInf.int` (was `int`), so integers of
+any size parse losslessly and identically across compilers. Code that
+pattern-matched `JInt n` and used `n` as a machine `int` should switch to
+`asInt`, or convert explicitly with `IntInf.toInt` / `IntInf.fromInt`.
+
 ## API
 
 From `structure Json`:
 
 ```sml
 val parseJson : string -> json CharParsec.result
+val asInt     : json -> int option
 ```
 
 `parseJson` skips leading whitespace, parses one JSON value, and requires
-end-of-input (trailing garbage is an error). The result is `CharParsec`'s
-`result`:
+end-of-input (trailing garbage is an error). `asInt` narrows a `JInt` to a
+machine `int`, returning `NONE` for a non-integer or a value outside this
+compiler's `Int` range. The result of `parseJson` is `CharParsec`'s `result`:
 
 ```sml
 datatype 'a result = Ok of 'a | Err of error
