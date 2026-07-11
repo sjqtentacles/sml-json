@@ -15,7 +15,7 @@ SRCS       := $(wildcard $(LIBDIR)/*.sml $(LIBDIR)/*.sig $(LIBDIR)/*.mlb) \
               $(wildcard src/*.sml src/*.sig src/*.mlb) \
               $(wildcard test/*.sml) $(TEST_MLB)
 
-.PHONY: all test poly test-poly all-tests fmt clean
+.PHONY: all test poly test-poly verify-identical all-tests fmt clean
 
 all: $(BIN)/test-mlton
 
@@ -35,7 +35,7 @@ $(BIN)/test-poly: $(SRCS) tools/polybuild | $(BIN)
 test-poly: $(BIN)/test-poly
 	$(BIN)/test-poly
 
-all-tests: test test-poly
+all-tests: test test-poly verify-identical
 
 # The CLI is MLton-only (uses CommandLine/TextIO and an exported main).
 fmt: $(BIN)/jsonfmt
@@ -50,3 +50,11 @@ $(BIN):
 # build outputs, not the directory.
 clean:
 	rm -f $(BIN)/test-mlton $(BIN)/test-poly $(BIN)/jsonfmt
+
+# The dual-compiler contract: both suites must print byte-identical output.
+# Recursive make -s captures the raw suite stdout regardless of poly strategy.
+verify-identical:
+	$(MAKE) -s test > $(BIN)/out-mlton.txt
+	$(MAKE) -s test-poly > $(BIN)/out-poly.txt
+	diff $(BIN)/out-mlton.txt $(BIN)/out-poly.txt
+	@echo "byte-identical: OK"
