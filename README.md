@@ -102,6 +102,40 @@ val pretty = JsonPretty.toStringIndent 2 v
    } *)
 ```
 
+## Example
+
+`make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
+parses a small JSON document, round-trips it through both serializers, narrows
+a field with `asInt`, and reports a parse error on invalid input (output is
+byte-identical under MLton and Poly/ML — note `2.5` re-serializes in the
+library's deterministic scientific form, not `Real.toString`'s):
+
+```
+Input document:
+{"name":"sml-json","stable":true,"count":42,"ratio":2.5,"tags":["json","parser"],"meta":null}
+
+Compact round-trip (JsonPretty.toString):
+{"name":"sml-json","stable":true,"count":42,"ratio":2.5000000000000000e0,"tags":["json","parser"],"meta":null}
+
+Indented round-trip (JsonPretty.toStringIndent 2):
+{
+  "name": "sml-json",
+  "stable": true,
+  "count": 42,
+  "ratio": 2.5000000000000000e0,
+  "tags": [
+    "json",
+    "parser"
+  ],
+  "meta": null
+}
+
+Json.asInt on the "count" field: 42
+
+Parsing invalid JSON ("{"):
+  parse error at line 1, column 2: expected '}'
+```
+
 ## CLI: `jsonfmt`
 
 Reads JSON from stdin, validates it, and writes it back out.
@@ -140,6 +174,8 @@ sml-json/
     json.sml         datatype json + parseJson
     jsonPretty.sml   JsonPretty: minified + indented serializers
     json.mlb         basis + vendored parsec.mlb + src files
+  examples/
+    demo.sml         parse/round-trip/asInt/error-reporting walkthrough
   test/
     test.mlb
     test.sml         dependency-free check-based suite
