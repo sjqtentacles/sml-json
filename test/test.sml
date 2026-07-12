@@ -266,6 +266,65 @@ fun runSerializerTests () =
                    (List.all roundTripPretty samples)
   in () end
 
+(* ---- properties (sml-check) ----
+ * A small hand-rolled recursive JSON generator, capped at depth 3 so
+ * generation always terminates: at depth 0 only leaves (JNull/JBool/JInt/
+ * JStr/JReal) are emitted, and at deeper levels JArr/JObj recurse into
+ * strictly smaller-depth children. *)
+fun runPropertyTests () =
+  let
+    val smallInt = Check.choose (~1000, 1000)
+    val genKey = Check.stringOf (Check.charRange (#"a", #"z"))
+
+    val genLeaf =
+        Check.oneof
+          [ Check.pure JNull
+          , Check.map JBool Check.bool
+          , Check.map (fn n => JInt (IntInf.fromInt n)) smallInt
+          , Check.map JStr (Check.stringOf (Check.charRange (#"a", #"z")))
+          , Check.map JReal Check.real
+          ]
+
+    fun genJson depth =
+        if depth <= 0 then genLeaf
+        else Check.oneof [ genLeaf, genLeaf, genArr depth, genObj depth ]
+    and genArr depth =
+        Check.bind (Check.choose (0, 3)) (fn n =>
+          Check.map JArr (Check.listOfLen n (genJson (depth - 1))))
+    and genObj depth =
+        Check.bind (Check.choose (0, 3)) (fn n =>
+          Check.map JObj
+            (Check.listOfLen n (Check.tuple2 (genKey, genJson (depth - 1)))))
+
+    val genValue = genJson 3
+
+    (* parse (toString v) reproduces v exactly (up to jsonEq's real
+       tolerance). *)
+    val () =
+      Harness.check "prop: parse (toString v) = SOME v (via jsonEq)"
+        (case Check.quickCheck
+                (Check.forAll genValue JsonPretty.toString
+                   (fn v =>
+                      case parseJson (JsonPretty.toString v) of
+                          Ok v' => jsonEq (v, v')
+                        | Err _ => false)) of
+             Check.Passed _ => true
+           | Check.Failed _ => false)
+
+    (* parse (toStringIndent 2 v) reproduces v exactly too: pretty-printing
+       is purely cosmetic whitespace and must not change the parsed value. *)
+    val () =
+      Harness.check "prop: parse (toStringIndent 2 v) = SOME v (via jsonEq)"
+        (case Check.quickCheck
+                (Check.forAll genValue JsonPretty.toString
+                   (fn v =>
+                      case parseJson (JsonPretty.toStringIndent 2 v) of
+                          Ok v' => jsonEq (v, v')
+                        | Err _ => false)) of
+             Check.Passed _ => true
+           | Check.Failed _ => false)
+  in () end
+
   fun run () =
     (runLiteralTests ();
      runNumberTests ();
@@ -273,5 +332,6 @@ fun runSerializerTests () =
      runArrayObjectTests ();
      runDriverTests ();
      runSerializerTests ();
+     runPropertyTests ();
      Harness.run ())
 end
