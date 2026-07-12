@@ -52,18 +52,19 @@ example-poly:
 	sh tools/polybuild -r examples/sources.mlb
 
 # The CLI is MLton-only (uses CommandLine/TextIO and an exported main).
+# Its sources live in cli/ (a tracked source dir), not bin/ (build output).
 fmt: $(BIN)/jsonfmt
 
-$(BIN)/jsonfmt: $(SRCS) bin/jsonfmt.mlb bin/jsonfmt.sml | $(BIN)
-	$(MLTON) -output $@ bin/jsonfmt.mlb
+$(BIN)/jsonfmt: $(SRCS) cli/jsonfmt.mlb cli/jsonfmt.sml | $(BIN)
+	$(MLTON) -output $@ cli/jsonfmt.mlb
 
 $(BIN):
 	mkdir -p $(BIN)
 
-# bin/ also holds the CLI sources (jsonfmt.sml/.mlb), so clean removes only the
-# build outputs, not the directory.
+# bin/ holds only build outputs now (CLI sources moved to cli/), so it is safe
+# to remove wholesale.
 clean:
-	rm -f $(BIN)/test-mlton $(BIN)/test-poly $(BIN)/jsonfmt $(BIN)/demo
+	rm -rf $(BIN)
 
 # The dual-compiler contract: both suites must print byte-identical output.
 # Recursive make -s captures the raw suite stdout regardless of poly strategy.

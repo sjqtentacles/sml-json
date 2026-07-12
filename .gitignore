@@ -1,12 +1,6 @@
-# build artifacts
-/bin/test-mlton
-/bin/test-poly
-/bin/jsonfmt
-/bin/demo
-/bin/demo-out-mlton.txt
-/bin/demo-out-poly.txt
-/bin/out-mlton.txt
-/bin/out-poly.txt
+# build artifacts (bin/ holds only compiled binaries + captured output;
+# CLI sources live in cli/, test/demo sources in test/ and examples/)
+/bin/
 
 # editor/OS noise
 .DS_Store

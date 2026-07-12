@@ -179,9 +179,10 @@ sml-json/
   test/
     test.mlb
     test.sml         dependency-free check-based suite
-  bin/
-    jsonfmt.sml      CLI (MLton-only)
+  cli/
+    jsonfmt.sml      CLI source (MLton-only)
     jsonfmt.mlb
+  bin/                              build output only (git-ignored)
 ```
 
 ## Vendoring note

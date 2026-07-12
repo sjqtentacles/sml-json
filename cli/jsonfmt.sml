@@ -1,4 +1,4 @@
-(* bin/jsonfmt.sml -- a tiny CLI that reads JSON from stdin, validates it, and
+(* cli/jsonfmt.sml -- a tiny CLI that reads JSON from stdin, validates it, and
  * pretty-prints it to stdout. MLton-only (uses TextIO/CommandLine/OS.Process);
  * kept out of the Poly/ML test path.
  *
