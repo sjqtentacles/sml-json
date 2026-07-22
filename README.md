@@ -1,5 +1,7 @@
 # sml-json
 
+[![CI](https://github.com/sjqtentacles/sml-json/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-json/actions/workflows/ci.yml)
+
 A small, self-contained **JSON parser and serializer** for Standard ML, built
 on the [`sml-parsec`](https://github.com/sjqtentacles/sml-parsec) parser
 combinator library. `sml-parsec` is vendored (its source is committed under
