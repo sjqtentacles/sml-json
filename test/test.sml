@@ -185,6 +185,96 @@ fun runArrayObjectTests () =
                    (isErr (parseJson "{\"a\" 1}"))
   in () end
 
+(* ---- RFC 8259 conformance ----
+ * Expected strings are written as decimal byte escapes. *)
+fun runConformanceTests () =
+  let
+    fun parsesTo name (src, expected) =
+        check name (okJson (parseJson src, expected))
+    fun failsWith name (src, msg) =
+        check name (case parseJson src of
+                        Err e => String.isSubstring msg (errorToString e)
+                      | Ok _ => false)
+    fun rejects name src = check name (isErr (parseJson src))
+    val lone = "lone surrogate"
+
+    (* \uXXXX decodes to UTF-8; cases sit on each encoded-length boundary *)
+    val () = parsesTo "\\u0000 -> NUL"     ("\"\\u0000\"", JStr "\000")
+    val () = parsesTo "\\u007f -> 1 byte"  ("\"\\u007f\"", JStr "\127")
+    val () = parsesTo "\\u0080 -> 2 bytes" ("\"\\u0080\"", JStr "\194\128")
+    val () = parsesTo "\\u00e9 -> 2 bytes" ("\"\\u00e9\"", JStr "\195\169")
+    val () = parsesTo "\\u07ff -> 2 bytes" ("\"\\u07ff\"", JStr "\223\191")
+    val () = parsesTo "\\u0800 -> 3 bytes" ("\"\\u0800\"", JStr "\224\160\128")
+    val () = parsesTo "\\u20ac -> 3 bytes" ("\"\\u20AC\"", JStr "\226\130\172")
+    val () = parsesTo "\\ud7ff -> 3 bytes" ("\"\\ud7ff\"", JStr "\237\159\191")
+    val () = parsesTo "\\ue000 -> 3 bytes" ("\"\\ue000\"", JStr "\238\128\128")
+    val () = parsesTo "\\uffff -> 3 bytes" ("\"\\uffff\"", JStr "\239\191\191")
+    val () = parsesTo "lowest surrogate pair (U+10000)"
+                      ("\"\\ud800\\udc00\"", JStr "\240\144\128\128")
+    val () = parsesTo "surrogate pair U+1F600"
+                      ("\"\\ud83d\\ude00\"", JStr "\240\159\152\128")
+    val () = parsesTo "highest surrogate pair (U+10FFFF)"
+                      ("\"\\udbff\\udfff\"", JStr "\244\143\191\191")
+    val () = parsesTo "text around a surrogate pair"
+                      ("\"a\\ud83d\\ude00b\"", JStr "a\240\159\152\128b")
+    val () = parsesTo "distinct escaped keys stay distinct"
+                      ("{\"\\u0141\":1,\"A\":2}",
+                       JObj [("\197\129", JInt 1), ("A", JInt 2)])
+    val () = failsWith "lone high surrogate at end"    ("\"\\ud83d\"", lone)
+    val () = failsWith "lone high surrogate then text" ("\"\\ud83dx\"", lone)
+    val () = failsWith "lone high surrogate then \\n"  ("\"\\ud83d\\n\"", lone)
+    val () = failsWith "high surrogate then non-low"   ("\"\\ud83d\\u0041\"", lone)
+    val () = failsWith "two high surrogates"           ("\"\\ud83d\\ud83d\"", lone)
+    val () = failsWith "lone low surrogate"            ("\"\\ude00\"", lone)
+    val () = rejects "reject short \\u escape" "\"\\u12\""
+    val () = rejects "reject non-hex \\u escape" "\"\\u12g4\""
+
+    (* unescaped characters *)
+    val () = parsesTo "raw DEL is allowed" ("\"\127\"", JStr "\127")
+    val () = parsesTo "raw UTF-8 in a string"
+                      ("\"\226\130\172\"", JStr "\226\130\172")
+    val () = parsesTo "raw UTF-8 in a key"
+                      ("{\"\195\169\":1}", JObj [("\195\169", JInt 1)])
+    val () = check "every raw control character is rejected"
+                   (List.all (fn i => isErr (parseJson ("\"" ^ str (chr i) ^ "\"")))
+                             (List.tabulate (32, fn i => i)))
+    val () = check "every single byte round-trips through toString"
+                   (List.all (fn i =>
+                      let val v = JStr (str (chr i))
+                      in okJson (parseJson (JsonPretty.toString v), v) end)
+                      (List.tabulate (256, fn i => i)))
+
+    (* whitespace: space, tab, LF and CR only *)
+    val () = parsesTo "all four whitespace characters, everywhere"
+                      (" \t\r\n{ \"a\"\t:\n[\r1 ,\t2 ]\n}\r",
+                       JObj [("a", JArr [JInt 1, JInt 2])])
+    val () = List.app (fn (name, c) =>
+                 (rejects ("reject " ^ name ^ " before value") (c ^ "1");
+                  rejects ("reject " ^ name ^ " after value") ("1" ^ c);
+                  rejects ("reject " ^ name ^ " in array") ("[" ^ c ^ "]");
+                  rejects ("reject " ^ name ^ " after comma") ("[1," ^ c ^ "2]");
+                  rejects ("reject " ^ name ^ " after colon") ("{\"a\":" ^ c ^ "1}")))
+               [("form feed", "\f"), ("vertical tab", "\v")]
+
+    (* reals outside the range of `real` *)
+    val range = "number out of range"
+    val () = failsWith "reject 1e999" ("1e999", range)
+    val () = failsWith "reject -1e999" ("-1e999", range)
+    val () = failsWith "reject 1e999 inside an array" ("[1e999]", range)
+    val () = failsWith "reject a 20-digit exponent" ("1e99999999999999999999", range)
+    val () = parsesTo "underflow reads as zero" ("1e-999", JReal 0.0)
+    val () = check "largest finite real round-trips"
+                   (case parseJson "1.7976931348623157e308" of
+                        Ok v => JsonPretty.toString v = "1.7976931348623157e308"
+                      | Err _ => false)
+    val () = check "caller-built infinity prints as null"
+                   (JsonPretty.toString (JReal Real.posInf) = "null")
+
+    val () = check "negative indent is treated as 0"
+                   (JsonPretty.toStringIndent ~1 (JArr [JNull])
+                    = JsonPretty.toStringIndent 0 (JArr [JNull]))
+  in () end
+
 (* ---- driver / errors ---- *)
 fun errString r = case r of Err e => errorToString e | Ok _ => ""
 fun errPos r = case r of Err e => SOME (#pos e) | Ok _ => NONE
@@ -330,6 +420,7 @@ fun runPropertyTests () =
      runNumberTests ();
      runStringTests ();
      runArrayObjectTests ();
+     runConformanceTests ();
      runDriverTests ();
      runSerializerTests ();
      runPropertyTests ();

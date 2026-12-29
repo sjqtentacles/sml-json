@@ -23,8 +23,9 @@ Verified TDD-style on both **MLton** and **Poly/ML**.
   MLton and Poly/ML — no `Overflow` crash on values past MLton's fixed-width
   `int` range (~2^31). Use `asInt` to narrow to a machine `int` when it fits.
 - Escape-aware string parsing: `\" \\ \/ \b \f \n \r \t` and `\uXXXX`
-  (Basic Multilingual Plane; surrogate-pair decoding is a documented follow-up).
-  Raw control characters inside strings are rejected.
+  decoded to UTF-8, with surrogate pairs combined and lone surrogates rejected.
+  Raw control characters (U+0000 to U+001F) inside strings are rejected.
+- Reals too large for `real` (such as `1e999`) are a parse error.
 - Whole-input parsing with precise line/column error reporting.
 - Serialization with correct re-escaping and JSON-correct signs (`-3`, not the
   SML `~3`), in both compact and indented forms.
@@ -79,7 +80,9 @@ val toString       : json -> string         (* compact / minified *)
 val toStringIndent : int -> json -> string   (* pretty, n-space indent *)
 ```
 
-Both guarantee their output re-parses to a structurally equal value.
+Both guarantee their output re-parses to a structurally equal value, except that
+a NaN or infinite `JReal` you build yourself prints as `null`. A negative indent
+is treated as 0.
 
 ### Example
 
