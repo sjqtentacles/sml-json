@@ -263,6 +263,12 @@ fun runConformanceTests () =
     val () = failsWith "reject 1e999 inside an array" ("[1e999]", range)
     val () = failsWith "reject a 20-digit exponent" ("1e99999999999999999999", range)
     val () = parsesTo "underflow reads as zero" ("1e-999", JReal 0.0)
+    val () = parsesTo "a 20-digit negative exponent reads as zero"
+                      ("1e-99999999999999999999", JReal 0.0)
+    val () = parsesTo "zero with a 20-digit exponent is zero"
+                      ("0e99999999999999999999", JReal 0.0)
+    val () = parsesTo "leading zeros in an exponent are ignored"
+                      ("25e-0000000000000000000001", JReal 2.5)
     val () = check "largest finite real round-trips"
                    (case parseJson "1.7976931348623157e308" of
                         Ok v => JsonPretty.toString v = "1.7976931348623157e308"

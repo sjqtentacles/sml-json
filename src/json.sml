@@ -66,11 +66,24 @@ struct
         (char #"." >> many1 digit >>= (fn ds => return ("." ^ implode ds)))
         <|> return ""
 
+    (* Poly/ML 5.7.1 raises Overflow from Real.fromString when the exponent does
+     * not fit an `int`. Leading zeros are dropped and longer exponents capped at
+     * nine digits, which is already far outside the range of `real`, so the
+     * result (zero, or infinity, rejected below) is unchanged. *)
+    fun capExponent ds =
+        let
+          fun strip (#"0" :: (rest as _ :: _)) = strip rest
+            | strip cs = cs
+          val cs = strip ds
+        in
+          if List.length cs > 9 then "999999999" else implode cs
+        end
+
     val expPart =
         ((oneOf "eE" >>
           option "" ((oneOf "+-") >>= (fn c => return (str c))) >>= (fn sgn =>
           many1 digit >>= (fn ds =>
-            return ("e" ^ sgn ^ implode ds)))))
+            return ("e" ^ sgn ^ capExponent ds)))))
         <|> return ""
 
     (* Translate a JSON sign string ("" or "-") to SML syntax ("" or "~"). *)
