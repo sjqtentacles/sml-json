@@ -196,6 +196,18 @@ fun runConformanceTests () =
                         Err e => String.isSubstring msg (errorToString e)
                       | Ok _ => false)
     fun rejects name src = check name (isErr (parseJson src))
+    (* Poly/ML 5.9.2 reads these decimals as half their value. *)
+    fun isExactly (src, e) =
+        check ("reads exactly: " ^ src)
+          (case parseJson src of
+               Ok (JReal r) => Real.== (r, Math.pow (2.0, e)) | _ => false)
+    val () = List.app isExactly
+               [ ("2.220446049250313e-16", ~52.0), ("4.440892098500626E-16", ~51.0)
+               , ("9223372036854775808.0", 63.0), ("0.99999999999999999", 0.0)
+               , ("1.0", 0.0), ("0.0009765625", ~10.0) ]
+    val () = check "reads exactly: -2.220446049250313e-16"
+               (case parseJson "-2.220446049250313e-16" of
+                    Ok (JReal r) => Real.== (r, ~ (Math.pow (2.0, ~52.0))) | _ => false)
     val lone = "lone surrogate"
 
     (* \uXXXX decodes to UTF-8; cases sit on each encoded-length boundary *)
