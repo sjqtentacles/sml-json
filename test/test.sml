@@ -14,14 +14,16 @@ struct
   open Json
 
 (* json has no derived equality (it contains real), so tests use this:
- * JInt exact, JReal within a small tolerance, JObj compared as ordered
- * key/value lists (duplicate keys preserved, order significant). *)
+ * JInt exact, JReal exact too (Real.==; an absolute tolerance would accept
+ * any two reals near zero), JObj compared as ordered key/value lists
+ * (duplicate keys preserved, order significant). `JsonUtil.equalOrdered` is
+ * the library's own version of the same comparison. *)
 fun jsonEq (a, b) =
     case (a, b) of
         (JNull, JNull) => true
       | (JBool x, JBool y) => x = y
       | (JInt x, JInt y) => x = y
-      | (JReal x, JReal y) => Real.abs (x - y) < 1E~9
+      | (JReal x, JReal y) => Real.== (x, y)
       | (JStr x, JStr y) => x = y
       | (JArr xs, JArr ys) => listEq (xs, ys)
       | (JObj xs, JObj ys) => memEq (xs, ys)
@@ -62,9 +64,9 @@ fun runNumberTests () =
     val () = check "0 -> JInt 0"        (okJson (parseJson "0", JInt 0))
     val () = check "-3 -> JInt ~3"      (okJson (parseJson "-3", JInt ~3))
     val () = check "42 -> JInt 42"      (okJson (parseJson "42", JInt 42))
-    val () = check "3.14 -> JReal"      (okJson (parseJson "3.14", JReal 3.14))
+    val () = check "3.14 -> JReal"      (okJson (parseJson "3.14", JReal (314.0 / 100.0)))
     val () = check "1e10 -> JReal"      (okJson (parseJson "1e10", JReal 1E10))
-    val () = check "-2.5E-3 -> JReal"   (okJson (parseJson "-2.5E-3", JReal (~2.5E~3)))
+    val () = check "-2.5E-3 -> JReal"   (okJson (parseJson "-2.5E-3", JReal (~25.0 / 10000.0)))
     val () = check "0.5 -> JReal"       (okJson (parseJson "0.5", JReal 0.5))
     val () = check "whitespace around number"
                    (okJson (parseJson "  -3  ", JInt ~3))
@@ -100,10 +102,52 @@ fun runNumberTests () =
                    (case parseJson huge of
                         Ok v => JsonPretty.toString v = huge
                       | Err _ => false)
-    (* asInt narrows in-range integers and rejects non-integers (both are
-       compiler-independent; out-of-range narrowing is not, so is untested). *)
+    (* asInt narrows integers in the signed 32-bit range, whatever this
+       compiler's own `int` can hold, and rejects everything else. *)
     val () = check "asInt narrows in-range" (asInt (JInt 42) = SOME 42)
     val () = check "asInt rejects non-integer" (asInt (JReal 1.0) = NONE)
+    val () = check "asInt at 2^31 - 1" (asInt (JInt 2147483647) = SOME 2147483647)
+    val () = check "asInt at 2^31 is NONE" (asInt (JInt 2147483648) = NONE)
+    val () = check "asInt at -2^31"
+                   (asInt (JInt ~2147483648) = SOME (~2147483647 - 1))
+    val () = check "asInt at -2^31 - 1 is NONE" (asInt (JInt ~2147483649) = NONE)
+    val () = check "asInt on zero, a negative, and a huge integer"
+                   (asInt (JInt 0) = SOME 0 andalso asInt (JInt ~7) = SOME ~7
+                    andalso asInt (JInt (inf huge)) = NONE)
+    val () = check "asInt rejects every other kind of value"
+                   (List.all (fn j => asInt j = NONE)
+                             [JNull, JBool true, JStr "1", JArr [JInt 1],
+                              JObj [("a", JInt 1)], JReal 2147483648.0])
+
+    (* exponent forms: Real.fromString reads a number from any valid prefix,
+       so each form is checked for its value, not just for parsing *)
+    fun readsAs name (src, expected) =
+        check name (case parseJson src of
+                        Ok (JReal r) => Real.== (r, expected) | _ => false)
+    val () = readsAs "1e+2 -> 100" ("1e+2", 100.0)
+    val () = readsAs "1E+2 -> 100" ("1E+2", 100.0)
+    val () = readsAs "1e2 -> 100" ("1e2", 100.0)
+    val () = readsAs "1E2 -> 100" ("1E2", 100.0)
+    val () = readsAs "1e-2 -> 1/100" ("1e-2", 1.0 / 100.0)
+    val () = readsAs "1E-2 -> 1/100" ("1E-2", 1.0 / 100.0)
+    val () = readsAs "1.5e+3 -> 1500" ("1.5e+3", 1500.0)
+    val () = readsAs "-2.5e+1 -> -25" ("-2.5e+1", ~25.0)
+    val () = readsAs "0e0 -> 0" ("0e0", 0.0)
+    val () = readsAs "0.0e-5 -> 0" ("0.0e-5", 0.0)
+    val () = check "0e0 is a real, not negative"
+                   (case parseJson "0e0" of
+                        Ok (JReal r) => not (Real.signBit r) | _ => false)
+    val () = check "-0 -> JInt 0" (okJson (parseJson "-0", JInt 0))
+    val () = check "-0.0 -> JReal, negative zero"
+                   (case parseJson "-0.0" of
+                        Ok (JReal r) => Real.== (r, 0.0) andalso Real.signBit r
+                      | _ => false)
+    val () = check "-0e0 -> JReal, negative zero"
+                   (case parseJson "-0e0" of
+                        Ok (JReal r) => Real.== (r, 0.0) andalso Real.signBit r
+                      | _ => false)
+    val () = check "reject 1e, 1e+, 1e-, 1E"
+                   (List.all (fn s => isErr (parseJson s)) ["1e", "1e+", "1e-", "1E"])
   in () end
 
 (* ---- strings ----
@@ -315,6 +359,30 @@ fun runDriverTests () =
                    (case errPos (parseJson "[1,\n2,\nx]") of
                         SOME p => #line p = 3 andalso #col p = 1
                       | NONE => false)
+    (* message text and offset of representative failures *)
+    fun failsAt name (src, off, msg) =
+        check name (errOff (parseJson src) = SOME off
+                    andalso errString (parseJson src) = msg)
+    val () = failsAt "error: missing colon"
+               ("{\"a\" 1}", 5, "parse error at line 1, column 6: expected ':'")
+    val () = failsAt "error: unclosed array"
+               ("[1,2", 4, "parse error at line 1, column 5: expected ']'")
+    val () = failsAt "error: unterminated string"
+               ("\"abc", 4, "parse error at line 1, column 5: expected '\"'")
+    val () = failsAt "error: trailing text"
+               ("true false", 5, "parse error at line 1, column 6: expected end of input")
+    val () = failsAt "error: number out of range"
+               ("1e999", 5, "parse error at line 1, column 6: number out of range")
+    val () = failsAt "error: lone surrogate"
+               ("\"\\ud83d\"", 7,
+                "parse error at line 1, column 8: lone surrogate in \\u escape")
+    val () = failsAt "error: no digit after the point"
+               ("1.", 2, "parse error at line 1, column 3: expected digit")
+    val () = failsAt "error: truncated literal"
+               ("tru", 3, "parse error at line 1, column 4: expected \"true\"")
+    val () = failsAt "error: missing value"
+               ("[1,x]", 3,
+                "parse error at line 1, column 4: expected \"null\" or \"true\" or \"false\" or \"0\" or '\"' or '[' or '{'")
     (* deep nesting still parses (smoke) *)
     val () = check "deep nesting driver smoke"
                    (okJson (parseJson "[[[[[[[[1]]]]]]]]",
@@ -350,10 +418,69 @@ fun runSerializerTests () =
                    (eqStr (toStringIndent 2 (JObj [("a", JInt 1)]),
                            "{\n  \"a\": 1\n}"))
 
+    (* exact text of reals: <integer>.0 below 1e15, else 17 significant
+       digits in scientific form. Reals are built by exact arithmetic. *)
+    fun prints name (expected, r) = checkString name (expected, toString (JReal r))
+    val () = prints "toString 1.0" ("1.0", 1.0)
+    val () = prints "toString -3.0" ("-3.0", ~3.0)
+    val () = prints "toString 0.0" ("0.0", 0.0)
+    val () = prints "toString -0.0 drops the sign" ("0.0", ~0.0)
+    val () = prints "toString 100.0" ("100.0", 100.0)
+    val () = prints "toString 2^32" ("4294967296.0", 65536.0 * 65536.0)
+    val () = prints "toString 999999999999999.0"
+                    ("999999999999999.0", 1E15 - 1.0)
+    val () = prints "toString 1e15 switches to scientific"
+                    ("1.0000000000000000e15", 1E15)
+    val () = prints "toString 2.5" ("2.5000000000000000e0", 5.0 / 2.0)
+    val () = prints "toString -2.5" ("-2.5000000000000000e0", ~5.0 / 2.0)
+    val () = prints "toString 0.5" ("5.0000000000000000e-1", 1.0 / 2.0)
+    val () = prints "toString 0.1" ("1.0000000000000001e-1", 1.0 / 10.0)
+    val () = prints "toString 1/3" ("3.3333333333333331e-1", 1.0 / 3.0)
+    val () = prints "toString 123.456" ("1.2345600000000000e2", 123456.0 / 1000.0)
+    val () = prints "toString 1e21" ("1.0000000000000000e21", 1E15 * 1000000.0)
+    val () = prints "toString the least subnormal"
+                    ("4.9406564584124654e-324", Gen.halve (1.0, 1074))
+    val () = prints "toString the least normal"
+                    ("2.2250738585072014e-308", Gen.halve (1.0, 1022))
+    val () = checkString "toString NaN and both infinities"
+                         ("[null,null,null]",
+                          toString (JArr [JReal (0.0 / 0.0), JReal (1.0 / 0.0),
+                                          JReal (~1.0 / 0.0)]))
+    val () = checkString "toString mixed numbers in an object"
+                         ("{\"i\":-7,\"r\":-7.0,\"big\":12345678901234567890}",
+                          toString (JObj [("i", JInt ~7), ("r", JReal ~7.0),
+                                          ("big", JInt 12345678901234567890)]))
+    val () = checkString "toString escapes keys, control characters and DEL"
+                         ("{\"a\\\"b\":\"\\u0001\\u001f\\u007f\\b\\f\\r\\t/\"}",
+                          toString (JObj [("a\"b", JStr "\001\031\127\b\f\r\t/")]))
+    val () = checkString "toString leaves bytes above 0x7F alone"
+                         ("\"\195\169\255\"", toString (JStr "\195\169\255"))
+
+    (* indented output: nesting, indent 0 and 4, empty containers inside,
+       an escaped key *)
+    val nested = JObj [("a", JArr [JInt 1, JArr [], JObj [("b", JNull)]]),
+                       ("c", JObj []), ("k\"\n", JBool false)]
+    val () = checkString "toStringIndent 2 nested"
+               ("{\n  \"a\": [\n    1,\n    [],\n    {\n      \"b\": null\n    }\n  ],\n  \"c\": {},\n  \"k\\\"\\n\": false\n}",
+                toStringIndent 2 nested)
+    val () = checkString "toStringIndent 0 keeps the line breaks"
+               ("{\n\"a\": [\n1,\n[],\n{\n\"b\": null\n}\n],\n\"c\": {},\n\"k\\\"\\n\": false\n}",
+                toStringIndent 0 nested)
+    val () = checkString "toStringIndent 4"
+               ("[\n    [\n        1,\n        2\n    ],\n    \"x\"\n]",
+                toStringIndent 4 (JArr [JArr [JInt 1, JInt 2], JStr "x"]))
+    val () = checkString "toStringIndent on scalars and empty containers"
+               ("null|true|-1|\"s\"|{}|[]",
+                String.concatWith "|"
+                  (List.map (toStringIndent 3)
+                            [JNull, JBool true, JInt ~1, JStr "s", JObj [], JArr []]))
+    val () = checkString "toStringIndent 1 array in array"
+               ("[\n [\n  []\n ]\n]", toStringIndent 1 (JArr [JArr [JArr []]]))
+
     (* round-trips via jsonEq: parse o toString = identity *)
     val samples =
         [ JNull, JBool true, JBool false, JInt 0, JInt ~17, JInt 1000,
-          JReal 3.14, JReal (~2.5E~3), JStr "", JStr "hello\nworld\t!",
+          JReal (314.0 / 100.0), JReal (~25.0 / 10000.0), JStr "", JStr "hello\nworld\t!",
           JStr "quote\"and\\slash/and\u0001ctrl",
           JArr [], JArr [JInt 1, JStr "x", JBool false, JNull],
           JObj [], JObj [("k", JArr [JInt 1, JInt 2]), ("nested", JObj [("z", JNull)])],
@@ -431,6 +558,29 @@ fun runPropertyTests () =
                         | Err _ => false)) of
              Check.Passed _ => true
            | Check.Failed _ => false)
+
+    (* The same two properties over wider values (test/features.sml, Gen):
+       strings and keys with quotes, backslashes, control characters and
+       bytes above 0x7F, repeated keys, integers beyond 2^31 and 2^63, and
+       reals over the whole range of `real`, subnormals included. *)
+    val () =
+      Harness.check "prop: parse (toString v) = v over wide values"
+        (Gen.holds 500
+           (Check.forAll Gen.json JsonPretty.toString
+              (fn v => okJson (parseJson (JsonPretty.toString v), v))))
+    val () =
+      Harness.check "prop: parse (toStringIndent 2 v) = v over wide values"
+        (Gen.holds 300
+           (Check.forAll Gen.json JsonPretty.toString
+              (fn v => okJson (parseJson (JsonPretty.toStringIndent 2 v), v))))
+    val () =
+      Harness.check "prop: jsonEq agrees with JsonUtil.equalOrdered"
+        (Gen.holds 300
+           (Check.forAll (Check.tuple2 (Gen.json, Gen.json))
+              (fn (a, _) => JsonPretty.toString a)
+              (fn (a, b) =>
+                 jsonEq (a, b) = JsonUtil.equalOrdered (a, b)
+                 andalso jsonEq (a, a) andalso JsonUtil.equalOrdered (b, b))))
   in () end
 
   fun run () =
@@ -442,5 +592,7 @@ fun runPropertyTests () =
      runDriverTests ();
      runSerializerTests ();
      runPropertyTests ();
+     Features.run ();
+     Conformance.run ();
      Harness.run ())
 end
